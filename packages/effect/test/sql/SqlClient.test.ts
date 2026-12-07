@@ -153,6 +153,8 @@ const makeClient = (options: {
   readonly begin?: SqlClient.SqlClient.MakeOptions["begin"]
   readonly borrow?: boolean | undefined
   readonly commit?: Effect.Effect<void, SqlError.SqlError> | undefined
+  readonly isTransaction?: SqlClient.SqlClient.MakeOptions["isTransaction"]
+  readonly transactionEndError?: SqlClient.SqlClient.MakeOptions["transactionEndError"]
   readonly prepareTransactionControls?: boolean | undefined
   readonly release?: Effect.Effect<void> | undefined
   readonly releaseSavepoint?: boolean | undefined
@@ -185,6 +187,8 @@ const makeClient = (options: {
     spanAttributes: [],
     prepareTransactionControls: options.prepareTransactionControls,
     begin: options.begin,
+    isTransaction: options.isTransaction,
+    transactionEndError: options.transactionEndError,
     releaseSavepoint: options.releaseSavepoint ? (name) => `RELEASE SAVEPOINT ${name}` : undefined,
     borrower: options.borrow ? (f) => Effect.andThen(record("borrow"), f(connection)) : undefined,
     commit: commit === undefined ? undefined : () => Effect.andThen(record("COMMIT"), commit)
@@ -275,6 +279,28 @@ describe("SqlClient", () => {
       assert.isTrue(interruptedBeforeRelease, "interruption must complete while the holder still owns the connection")
       assert.deepStrictEqual(calls, ["BEGIN", "COMMIT", "release", "BEGIN", "reused", "COMMIT", "release"])
     }))
+
+  it.effect.each([false, true])(
+    "preserves a driver's transaction end error without sending a statement or savepoint (borrow: %s)",
+    (borrow) =>
+      Effect.gen(function*() {
+        const disconnected = sqlError("database disconnected")
+        let ended = false
+        const { calls, sql } = yield* makeClient({
+          borrow,
+          isTransaction: () => !ended,
+          transactionEndError: () => disconnected
+        })
+        const failure = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+          yield* sql`SELECT 'live'`
+          ended = true
+          assert.strictEqual(yield* Effect.flip(sql`SELECT 'refused'`), disconnected)
+          return yield* sql.withTransaction(sql`SELECT 'nested refused'`)
+        })))
+        assertTypedFailure(failure, disconnected)
+        assert.deepStrictEqual(calls, ["BEGIN", "prepared(SELECT 'live')", "release"])
+      })
+  )
 
   it.effect.each([false, true])(
     "fails statements from a fiber that outlives its transaction (borrow: %s)",
