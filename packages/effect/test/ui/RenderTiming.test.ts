@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { ConfigProvider, Deferred, Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Command, Component, type MessageLog, Query } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Locator, TestHost } from "effect/ui/testing"
 
 const provideHost = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(TestHost.layer()))
@@ -46,6 +47,55 @@ const makeApp = () => {
 }
 
 describe("render timing", () => {
+  it.effect("renders a p.child after the holder supplies its new props", () =>
+    provideHost(Effect.gen(function*() {
+      const seen: Array<number> = []
+      const Child = Html.component({
+        name: "Child",
+        props: Schema.Struct({ value: Schema.Number }),
+        model: Schema.Number,
+        message: Schema.Literal("increment"),
+        events: Schema.Literal("incremented")
+      }).make({
+        init: () => 0,
+        update: ($) => $.set($.model + 1).emit("incremented"),
+        parts: (p) => {
+          seen.push(p.props.value)
+          return p.part("button", (b) => b.on("click", "increment"))
+        }
+      })
+      const Holder = Html.component({
+        name: "Holder",
+        model: Schema.Number,
+        message: Schema.Literal("incremented")
+      }).make({
+        init: () => 0,
+        update: ($) => $.model + 1,
+        parts: (p, model) =>
+          p.child(Child, {
+            props: { value: model },
+            onEmit: (event) => event,
+            parts: (button) => button
+          })
+      })
+      const App = Html.component({
+        name: "App",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => Holder(h, { view: (button) => button(h.button).children("Increment") })
+      })
+
+      const root = yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      seen.length = 0
+      Locator.fire(root.get(Locator.tag("button")), "click")
+      yield* TestHost.settle
+      assert.deepStrictEqual(seen, [1])
+    })))
+
   it.effect(
     "a query's onChange reads new props before the flush",
     () => {
