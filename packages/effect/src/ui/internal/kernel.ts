@@ -475,7 +475,8 @@ export class Instance {
     this.parent = parent
     this.at = at
     this.under = slot
-    this.depth = parent === undefined ? 0 : parent.depth + 1
+    this.depth = parent === undefined ? 0 : parent.depth + 1 +
+      (slot === undefined ? 0 : placementDepth(parent.path, slot))
     this.props = props
     this.env = env
   }
@@ -927,6 +928,23 @@ export const markDirty = (inst: Instance): void => {
   inst.dirty = true
   inst.tree.dirty.push(inst)
   wake(inst.tree)
+}
+
+// A p.child or outlet can be drawn under a component other than its owner.
+// Count the intervening placement segments, so a dirty container renders before
+// its placed child even when both have the same owning parent.
+const placementDepth = (owner: string, under: string): number => {
+  let depth = 0
+  let from = owner.length
+  while (from < under.length) {
+    const key = under.indexOf("[", from)
+    if (key === -1) break
+    depth++
+    const end = under.indexOf("]/", key)
+    if (end === -1) break
+    from = end + 2
+  }
+  return depth
 }
 
 const byDepth = (a: Instance, b: Instance): number => a.depth - b.depth
